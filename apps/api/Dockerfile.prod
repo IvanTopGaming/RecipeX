@@ -1,0 +1,29 @@
+FROM node:24-alpine AS builder
+
+WORKDIR /usr/src/app
+
+COPY package*.json ./
+RUN npm install --legacy-peer-deps
+
+COPY . .
+RUN npx prisma generate
+
+RUN npm run build
+
+RUN npx tsc prisma/seed.ts --outDir dist --skipLibCheck --module commonjs --target es2022 --esModuleInterop
+
+FROM node:24-alpine AS runner
+
+WORKDIR /usr/src/app
+RUN apk add --no-cache openssl
+
+COPY package*.json ./
+RUN npm install --omit=dev --legacy-peer-deps
+
+COPY --from=builder /usr/src/app/dist ./dist
+COPY --from=builder /usr/src/app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=builder /usr/src/app/prisma ./prisma
+
+EXPOSE 3000
+
+CMD ["sh", "-c", "npx prisma migrate deploy && node dist/main"]

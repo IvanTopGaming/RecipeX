@@ -1,0 +1,114 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    restart: always
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - postgres_data_prod:/var/lib/postgresql/data
+    networks:
+      - recipe-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: always
+    volumes:
+      - redis_data_prod:/data
+    command: redis-server --save 60 1 --loglevel warning
+    networks:
+      - recipe-network
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.3
+    restart: always
+    environment:
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY}
+      MEILI_ENV: "production"
+    volumes:
+      - meili_data_prod:/meili_data
+    networks:
+      - recipe-network
+
+  minio:
+    image: minio/minio
+    restart: always
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    volumes:
+      - minio_data_prod:/data
+    networks:
+      - recipe-network
+
+  api:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile.prod
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      REDIS_HOST: redis
+      MEILI_HOST: http://meilisearch:7700
+      MINIO_ENDPOINT: http://minio:9000
+      JWT_SECRET: ${JWT_SECRET}
+      NODE_ENV: production
+    networks:
+      - recipe-network
+
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile.prod
+      args:
+        NEXT_PUBLIC_API_URL: https://recipex.ivantopgaming.ru/api
+    restart: always
+    depends_on:
+      - api
+    env_file: .env
+    environment:
+      NEXT_PUBLIC_API_URL: https://recipex.ivantopgaming.ru/api
+      NODE_ENV: production
+      PORT: 3000
+    networks:
+      - recipe-network
+
+  nginx:
+    image: nginx:alpine
+    restart: always
+    container_name: "recipex_nginx"
+    #    ports:
+    #      - "80:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - web
+      - api
+    networks:
+      - recipe-network
+      - server-local
+
+networks:
+  recipe-network:
+    driver: bridge
+  server-local:
+    external: true
+
+volumes:
+  postgres_data_prod:
+  redis_data_prod:
+  meili_data_prod:
+  minio_data_prod:
